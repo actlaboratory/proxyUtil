@@ -18,7 +18,7 @@ with open('HISTORY.rst') as history_file:
 requirements = [
     'requests >= 2.0.0, < 3.0.0',
     'tld ~= 0.9',
-    'dukpy ~=0.2.2',
+    'dukpy >=0.2.2, <0.6',
     'pyobjc-framework-SystemConfiguration >= 3.2.1; sys_platform=="darwin"',
 ]
 

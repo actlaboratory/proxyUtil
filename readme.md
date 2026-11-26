@@ -9,7 +9,7 @@ Fork元のPyPACへの影響が最小限となるように勤めています。
 
 
 ## インストール方法
-- pip install https://github.com/actlaboratory/proxyutil/archive/0.2.4.zip
+- pip install https://github.com/actlaboratory/proxyutil/archive/0.2.5.zip
 
 
 ## 追加機能の使用方法
@@ -29,6 +29,12 @@ class virtualProxyEnviron():
 
 
 ## 更新履歴
+
+- Version 0.2.5 2026.11.26
+	- 依存するdukpyのバージョン指定を「0.2系」から「0.2.2以上0.6未満」に変更
+		- dukpy 0.2系には32ビット版Python 3.12向けのwheelがなく、ソースからビルドする必要があるため。新しいMSVC（14.52）では、このビルドが内部エラーで失敗する
+		- wheelがあり、0.2.3と同じようにPACを評価できることを確認した0.5.1が使えるようにした
+		- 0.6.0以降はJavaScriptエンジンがDuktapeからQuickJSに変わり、PACを評価できない（Invalid Result Value）ため対象外とした
 
 - Version 0.2.4 2021.01.13
 	- pack取得時のUnicodeDecodeエラーを無視するように修正
