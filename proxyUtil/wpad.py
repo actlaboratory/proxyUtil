@@ -1,10 +1,47 @@
 """
 Tools for the Web Proxy Auto-Discovery Protocol.
 """
+import ctypes
 import socket
 
 from tld import get_tld
 from tld.exceptions import TldDomainNotFound
+
+from proxyUtil.os_settings import ON_WINDOWS
+
+# COMPUTER_NAME_FORMATのComputerNameDnsFullyQualified
+_COMPUTER_NAME_DNS_FULLY_QUALIFIED = 3
+
+
+def _fqdn_from_windows():
+    """
+    ネットワークに問い合わせずに、このPCの完全修飾ドメイン名を取得する。
+
+    :return: 完全修飾ドメイン名。ドメインがなければホスト名のみ。取得できなければNone。
+    :rtype: str|None
+    """
+    get_name = ctypes.WinDLL('kernel32').GetComputerNameExW
+    get_name.argtypes = [ctypes.c_int, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_ulong)]
+    get_name.restype = ctypes.c_int
+    size = ctypes.c_ulong(1024)
+    buf = ctypes.create_unicode_buffer(size.value)
+    if not get_name(_COMPUTER_NAME_DNS_FULLY_QUALIFIED, buf, ctypes.byref(size)):
+        return None
+    return buf.value or None
+
+
+def get_local_fqdn():
+    """
+    このPCの完全修飾ドメイン名を取得する。
+    socket.getfqdn()は名前解決で数秒かかることがあるため、Windowsでは先にAPIから取得する。
+
+    :rtype: str
+    """
+    if ON_WINDOWS:
+        name = _fqdn_from_windows()
+        if name:
+            return name
+    return socket.getfqdn()
 
 
 def proxy_urls_from_dns(local_hostname=None):
@@ -23,7 +60,7 @@ def proxy_urls_from_dns(local_hostname=None):
     :rtype: list[str]
     """
     if not local_hostname:
-        local_hostname = socket.getfqdn()
+        local_hostname = get_local_fqdn()
     if '.' not in local_hostname or len(local_hostname) < 3 or \
             local_hostname.startswith('.') or local_hostname.endswith('.'):
         return []

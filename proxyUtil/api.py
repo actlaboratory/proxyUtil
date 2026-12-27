@@ -10,7 +10,7 @@ from requests.exceptions import ProxyError, ConnectTimeout
 from proxyUtil.parser import PACFile
 from proxyUtil.resolver import ProxyResolver, ProxyConfigExhaustedError
 from proxyUtil.os_settings import autoconfig_url_from_registry, autoconfig_url_from_preferences, \
-    ON_WINDOWS, ON_DARWIN, file_url_to_local_path
+    autodetect_enabled, ON_WINDOWS, ON_DARWIN, file_url_to_local_path
 from proxyUtil.wpad import proxy_urls_from_dns
 
 
@@ -351,26 +351,33 @@ class virtualProxyEnviron():
             os.environ["HTTP_PROXY"] = "%s:%i" %(server, port)
             os.environ["HTTPS_PROXY"] = "%s:%i" %(server, port)
             return
+        #PACの探索は時間がかかることがあるので、手動設定が有効なら行わない
+        manual_proxy = self._get_manual_proxy()
+        if manual_proxy:
+            os.environ["HTTP_PROXY"] = manual_proxy
+            os.environ["HTTPS_PROXY"] = manual_proxy
+            return
         try:
-            pac = get_pac()
-            path = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
-            key = winreg.OpenKeyEx(winreg.HKEY_CURRENT_USER, path)
-            p, regtype = winreg.QueryValueEx(key, "ProxyServer")
-            e, regtype = winreg.QueryValueEx(key, "ProxyEnable")
+            pac = get_pac(from_dns=autodetect_enabled())
         except (WindowsError, UnicodeDecodeError):
             return
-        finally:
-            try: winreg.CloseKey(key)
-            except: pass
-        if bool(e):
-	        os.environ["HTTP_PROXY"] = p
-	        os.environ["HTTPS_PROXY"] = p
-        elif pac:
+        if pac:
             resolver = ProxyResolver(pac, proxy_auth=self.proxy_auth)
             proxies = resolver.get_proxy_for_requests(self.url)
             # Cannot set None for environ. (#27)
             os.environ['HTTP_PROXY'] = proxies.get('http') or ''
             os.environ['HTTPS_PROXY'] = proxies.get('https') or ''
+
+    def _get_manual_proxy(self):
+        """ Windowsで手動プロキシーが有効ならその値を、無効または未設定ならNoneを返す """
+        path = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+        try:
+            with winreg.OpenKeyEx(winreg.HKEY_CURRENT_USER, path) as key:
+                if not winreg.QueryValueEx(key, "ProxyEnable")[0]:
+                    return None
+                return winreg.QueryValueEx(key, "ProxyServer")[0] or None
+        except WindowsError:
+            return None
 
     def unset_environ(self):
         if self.prev_http_proxy:
