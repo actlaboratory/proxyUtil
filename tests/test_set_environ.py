@@ -8,7 +8,7 @@ if not sys.platform.startswith('win'):
 
 from proxyUtil import os_settings, wpad
 from proxyUtil.api import virtualProxyEnviron
-from proxyUtil.parser import PACFile
+from proxyUtil.parser import MalformedPacError, PACFile
 
 PAC_JS = 'function FindProxyForURL(url, host) { return "PROXY pac.local:8080"; }'
 PAC_PROXY = 'http://pac.local:8080'
@@ -80,6 +80,22 @@ class TestSetEnviron(unittest.TestCase):
                 virtualProxyEnviron().set_environ()
                 self.assert_proxy(None)
 
+    def test_malformed_pac_is_ignored(self):
+        self.get_pac.side_effect = MalformedPacError()
+        with self.assertWarns(UserWarning):
+            virtualProxyEnviron().set_environ()
+        self.assert_proxy(None)
+
+    def test_unusable_pac_result_is_ignored(self):
+        # 読み込み時の試験呼び出し（host == "0.0.0.0"）は成功し、実際の評価で問題が起きるPAC
+        for result in ('return "";', 'return "FOO x:1";', 'return null;', 'throw new Error("x");'):
+            with self.subTest(result=result):
+                self.get_pac.return_value = PACFile(
+                    'function FindProxyForURL(url, host) { if (host == "0.0.0.0") return "DIRECT"; %s }' % result)
+                with self.assertWarns(UserWarning):
+                    virtualProxyEnviron().set_environ()
+                self.assert_proxy(None)
+
     def test_explicit_server(self):
         self.registry = {'ProxyEnable': 1, 'ProxyServer': 'manual.local:80'}
         virtualProxyEnviron().set_environ('explicit.local', 3128)
@@ -90,7 +106,7 @@ class TestSetEnviron(unittest.TestCase):
 class TestLocalFqdn(unittest.TestCase):
     def test_getfqdn_is_not_used(self):
         with patch('proxyUtil.wpad.socket.getfqdn') as getfqdn:
-            self.assertTrue(wpad.get_local_fqdn())
+            self.assertTrue(wpad.get_local_fqdns())
             getfqdn.assert_not_called()
 
     def test_fallback_when_api_fails(self):
@@ -99,6 +115,32 @@ class TestLocalFqdn(unittest.TestCase):
             dll.return_value.GetComputerNameExW.return_value = 0
             self.assertEqual(wpad.proxy_urls_from_dns(),
                              ['http://wpad.dns.local/wpad.dat', 'http://wpad.local/wpad.dat'])
+
+
+    def _urls(self, name, suffixes):
+        with patch('proxyUtil.wpad._fqdn_from_windows', return_value=name), \
+                patch('proxyUtil.wpad._dns_suffixes_from_windows', return_value=suffixes), \
+                patch('proxyUtil.wpad.socket.getfqdn', return_value='pc.fallback.local'):
+            return wpad.proxy_urls_from_dns()
+
+    def test_connection_suffix_is_used(self):
+        self.assertEqual(self._urls('pc', ['corp.example.com']),
+                         ['http://wpad.corp.example.com/wpad.dat', 'http://wpad.example.com/wpad.dat'])
+
+    def test_primary_name_comes_first_without_duplicates(self):
+        self.assertEqual(self._urls('pc.a.example.com', ['b.example.com', 'a.example.com']),
+                         ['http://wpad.a.example.com/wpad.dat', 'http://wpad.example.com/wpad.dat',
+                          'http://wpad.b.example.com/wpad.dat'])
+
+    def test_no_domain(self):
+        self.assertEqual(self._urls('pc', []), [])
+
+    def test_fallback_when_suffixes_are_unavailable(self):
+        self.assertEqual(self._urls('pc', None),
+                         ['http://wpad.fallback.local/wpad.dat', 'http://wpad.local/wpad.dat'])
+
+    def test_real_suffix_api(self):
+        self.assertIsInstance(wpad._dns_suffixes_from_windows(), list)
 
 
 class TestAutodetectEnabled(unittest.TestCase):

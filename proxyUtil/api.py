@@ -1,13 +1,13 @@
 """
 These are the most commonly used components of proxyUtil.
 """
-import os, winreg
+import os, warnings, winreg
 from contextlib import contextmanager
 
 import requests
 from requests.exceptions import ProxyError, ConnectTimeout
 
-from proxyUtil.parser import PACFile
+from proxyUtil.parser import PACFile, MalformedPacError
 from proxyUtil.resolver import ProxyResolver, ProxyConfigExhaustedError
 from proxyUtil.os_settings import autoconfig_url_from_registry, autoconfig_url_from_preferences, \
     autodetect_enabled, ON_WINDOWS, ON_DARWIN, file_url_to_local_path
@@ -361,9 +361,17 @@ class virtualProxyEnviron():
             pac = get_pac(from_dns=autodetect_enabled())
         except (WindowsError, UnicodeDecodeError):
             return
+        except MalformedPacError as e:
+            warnings.warn("PACを読み込めないため、プロキシーを設定しません: %s" % e)
+            return
         if pac:
-            resolver = ProxyResolver(pac, proxy_auth=self.proxy_auth)
-            proxies = resolver.get_proxy_for_requests(self.url)
+            #PACは外部のスクリプトで、どのような値やエラーを返すかわからないため、すべての例外を対象とする
+            try:
+                resolver = ProxyResolver(pac, proxy_auth=self.proxy_auth)
+                proxies = resolver.get_proxy_for_requests(self.url)
+            except Exception as e:
+                warnings.warn("PACからプロキシーを決定できないため、プロキシーを設定しません: %s" % e)
+                return
             # Cannot set None for environ. (#27)
             os.environ['HTTP_PROXY'] = proxies.get('http') or ''
             os.environ['HTTPS_PROXY'] = proxies.get('https') or ''
