@@ -86,6 +86,13 @@ class TestSetEnviron(unittest.TestCase):
             virtualProxyEnviron().set_environ()
         self.assert_proxy(None)
 
+    def test_unexpected_loading_error_is_ignored(self):
+        # NUL文字を含むPACは、MalformedPacErrorではなくValueErrorになる
+        self.get_pac.side_effect = lambda **kwargs: PACFile(PAC_JS + '\0')
+        with self.assertWarns(UserWarning):
+            virtualProxyEnviron().set_environ()
+        self.assert_proxy(None)
+
     def test_unusable_pac_result_is_ignored(self):
         # 読み込み時の試験呼び出し（host == "0.0.0.0"）は成功し、実際の評価で問題が起きるPAC
         for result in ('return "";', 'return "FOO x:1";', 'return null;', 'throw new Error("x");'):
@@ -133,7 +140,22 @@ class TestLocalFqdn(unittest.TestCase):
                           'http://wpad.b.example.com/wpad.dat'])
 
     def test_no_domain(self):
+        # 遅いsocket.getfqdn()には頼らない
         self.assertEqual(self._urls('pc', []), [])
+
+    def test_public_suffix_is_not_used(self):
+        for suffix in ('network', 'DEV', 'com', 'co.jp', 'duckdns.org'):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self._urls('pc', [suffix]), [])
+
+    def test_internal_suffix_is_used(self):
+        for suffix in ('lan', 'local'):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self._urls('pc', [suffix]), ['http://wpad.%s/wpad.dat' % suffix])
+
+    def test_invalid_suffix_is_ignored(self):
+        self.assertEqual(self._urls('pc', ['[bad', 'corp.example.co.jp']),
+                         ['http://wpad.corp.example.co.jp/wpad.dat', 'http://wpad.example.co.jp/wpad.dat'])
 
     def test_fallback_when_suffixes_are_unavailable(self):
         self.assertEqual(self._urls('pc', None),

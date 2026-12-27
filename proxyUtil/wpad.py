@@ -5,7 +5,7 @@ import ctypes
 import socket
 
 from tld import get_tld
-from tld.exceptions import TldBadUrl, TldDomainNotFound
+from tld.exceptions import TldDomainNotFound
 
 from proxyUtil.os_settings import ON_WINDOWS
 
@@ -97,10 +97,27 @@ def _dns_suffixes_from_windows():
     return suffixes
 
 
+def _is_public_suffix(suffix):
+    """
+    「dev」や「co.jp」のように、第三者がその直下に名前を登録できるドメインかどうかを調べる。
+
+    :param str suffix: 調べるDNSサフィックス。
+    :rtype: bool
+    """
+    try:
+        # DNSサフィックス自体はドメインとして解析できないことがあるため、仮のホスト名を付ける。
+        parsed = get_tld('http://x.' + suffix, as_object=True, search_private=True)
+    except ValueError:  # 公開サフィックスを含まない、または名前が不正（tldの例外もValueErrorの派生）
+        return False
+    return parsed.tld.lower() == suffix.lower()
+
+
 def get_local_fqdns():
     """
     このPCの完全修飾ドメイン名の候補を取得する。
     socket.getfqdn()は名前解決で数秒かかることがあるため、Windowsでは先にAPIから取得する。
+    APIが成功すれば、ドメインが見つからなくてもsocket.getfqdn()は使わない。
+    接続ごとのDNSサフィックスが公開サフィックスの場合は、第三者のPACを取得するおそれがあるため除外する。
 
     :return: PC自体に登録された名前、接続ごとのDNSサフィックスを付けた名前の順に並べたリスト。
     :rtype: list[str]
@@ -110,7 +127,7 @@ def get_local_fqdns():
         suffixes = _dns_suffixes_from_windows()
         if name and suffixes is not None:
             host = name.split('.')[0]
-            return [name] + [host + '.' + suffix for suffix in suffixes]
+            return [name] + [host + '.' + suffix for suffix in suffixes if not _is_public_suffix(suffix)]
     return [socket.getfqdn()]
 
 
@@ -147,11 +164,11 @@ def _proxy_urls_from_hostname(local_hostname):
     try:
         parsed = get_tld('http://' + local_hostname, as_object=True)
         subdomain, tld = parsed.subdomain, parsed.fld
-    except TldBadUrl:
-        return []
     except TldDomainNotFound:
         final_dot_index = local_hostname.rfind('.')
         subdomain, tld = local_hostname[0:final_dot_index], local_hostname[final_dot_index+1:]
+    except ValueError:  # ホスト名として不正
+        return []
     return wpad_search_urls(subdomain, tld)
 
 

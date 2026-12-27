@@ -7,7 +7,7 @@ from contextlib import contextmanager
 import requests
 from requests.exceptions import ProxyError, ConnectTimeout
 
-from proxyUtil.parser import PACFile, MalformedPacError
+from proxyUtil.parser import PACFile
 from proxyUtil.resolver import ProxyResolver, ProxyConfigExhaustedError
 from proxyUtil.os_settings import autoconfig_url_from_registry, autoconfig_url_from_preferences, \
     autodetect_enabled, ON_WINDOWS, ON_DARWIN, file_url_to_local_path
@@ -361,11 +361,12 @@ class virtualProxyEnviron():
             pac = get_pac(from_dns=autodetect_enabled())
         except (WindowsError, UnicodeDecodeError):
             return
-        except MalformedPacError as e:
+        except Exception as e:
+            #PACは外部から取得するファイルで、どのような内容かわからないため、すべての例外を対象とする
             warnings.warn("PACを読み込めないため、プロキシーを設定しません: %s" % e)
             return
         if pac:
-            #PACは外部のスクリプトで、どのような値やエラーを返すかわからないため、すべての例外を対象とする
+            #評価時も、どのような値やエラーが返るかわからないため、すべての例外を対象とする
             try:
                 resolver = ProxyResolver(pac, proxy_auth=self.proxy_auth)
                 proxies = resolver.get_proxy_for_requests(self.url)
