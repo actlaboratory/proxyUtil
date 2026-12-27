@@ -77,7 +77,8 @@ class TestSetEnviron(unittest.TestCase):
         for error in (OSError(), UnicodeDecodeError('cp932', b'\x81', 0, 1, 'error')):
             with self.subTest(error=error):
                 self.get_pac.side_effect = error
-                virtualProxyEnviron().set_environ()
+                with self.assertWarns(UserWarning):
+                    virtualProxyEnviron().set_environ()
                 self.assert_proxy(None)
 
     def test_malformed_pac_is_ignored(self):
@@ -124,9 +125,10 @@ class TestLocalFqdn(unittest.TestCase):
                              ['http://wpad.dns.local/wpad.dat', 'http://wpad.local/wpad.dat'])
 
 
-    def _urls(self, name, suffixes):
+    def _urls(self, name, suffixes, autodetect=True):
         with patch('proxyUtil.wpad._fqdn_from_windows', return_value=name), \
                 patch('proxyUtil.wpad._dns_suffixes_from_windows', return_value=suffixes), \
+                patch('proxyUtil.wpad.autodetect_enabled', return_value=autodetect), \
                 patch('proxyUtil.wpad.socket.getfqdn', return_value='pc.fallback.local'):
             return wpad.proxy_urls_from_dns()
 
@@ -154,8 +156,17 @@ class TestLocalFqdn(unittest.TestCase):
                 self.assertEqual(self._urls('pc', [suffix]), ['http://wpad.%s/wpad.dat' % suffix])
 
     def test_invalid_suffix_is_ignored(self):
-        self.assertEqual(self._urls('pc', ['[bad', 'corp.example.co.jp']),
-                         ['http://wpad.corp.example.co.jp/wpad.dat', 'http://wpad.example.co.jp/wpad.dat'])
+        for suffix in ('[bad', 'a..b', 'a b.local', 'x/y', 'user@example.com', 'example.com:80',
+                       'a' * 64 + '.local', '.'.join(['a' * 60] * 5)):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self._urls('pc', [suffix, 'corp.example.co.jp']),
+                                 ['http://wpad.corp.example.co.jp/wpad.dat', 'http://wpad.example.co.jp/wpad.dat'])
+
+    def test_suffix_is_not_used_when_autodetect_is_disabled(self):
+        self.assertEqual(self._urls('pc', ['corp.example.com'], autodetect=False), [])
+        # PC自体に登録された名前は、これまでどおり使う
+        self.assertEqual(self._urls('pc.a.example.com', ['b.example.com'], autodetect=False),
+                         ['http://wpad.a.example.com/wpad.dat', 'http://wpad.example.com/wpad.dat'])
 
     def test_fallback_when_suffixes_are_unavailable(self):
         self.assertEqual(self._urls('pc', None),

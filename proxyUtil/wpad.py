@@ -2,12 +2,13 @@
 Tools for the Web Proxy Auto-Discovery Protocol.
 """
 import ctypes
+import re
 import socket
 
 from tld import get_tld
 from tld.exceptions import TldDomainNotFound
 
-from proxyUtil.os_settings import ON_WINDOWS
+from proxyUtil.os_settings import ON_WINDOWS, autodetect_enabled
 
 # COMPUTER_NAME_FORMATのComputerNameDnsFullyQualified
 _COMPUTER_NAME_DNS_FULLY_QUALIFIED = 3
@@ -97,6 +98,25 @@ def _dns_suffixes_from_windows():
     return suffixes
 
 
+# 1～63文字の英数字、ハイフン、下線からなるラベルを点でつないだもの。国際化ドメイン名はPunycodeで表される。
+_DOMAIN_PATTERN = re.compile(r'[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63})*', re.IGNORECASE | re.ASCII)
+_MAX_DOMAIN_LENGTH = 253
+
+
+def _is_usable_suffix(host, suffix):
+    """
+    接続ごとのDNSサフィックスを、PACの探索に使ってよいかどうかを調べる。
+    不正な名前はURLとして扱えず、公開サフィックスは第三者のPACを取得するおそれがあるため使わない。
+
+    :param str host: サフィックスを付けるホスト名。
+    :param str suffix: 調べるDNSサフィックス。
+    :rtype: bool
+    """
+    if len(host) + 1 + len(suffix) > _MAX_DOMAIN_LENGTH or not _DOMAIN_PATTERN.fullmatch(suffix):
+        return False
+    return not _is_public_suffix(suffix)
+
+
 def _is_public_suffix(suffix):
     """
     「dev」や「co.jp」のように、第三者がその直下に名前を登録できるドメインかどうかを調べる。
@@ -117,17 +137,17 @@ def get_local_fqdns():
     このPCの完全修飾ドメイン名の候補を取得する。
     socket.getfqdn()は名前解決で数秒かかることがあるため、Windowsでは先にAPIから取得する。
     APIが成功すれば、ドメインが見つからなくてもsocket.getfqdn()は使わない。
-    接続ごとのDNSサフィックスが公開サフィックスの場合は、第三者のPACを取得するおそれがあるため除外する。
+    接続ごとのDNSサフィックスは接続先のネットワークが決めるため、Windowsの自動検出が有効な場合だけ使う。
 
     :return: PC自体に登録された名前、接続ごとのDNSサフィックスを付けた名前の順に並べたリスト。
     :rtype: list[str]
     """
     if ON_WINDOWS:
         name = _fqdn_from_windows()
-        suffixes = _dns_suffixes_from_windows()
+        suffixes = _dns_suffixes_from_windows() if autodetect_enabled() else []
         if name and suffixes is not None:
             host = name.split('.')[0]
-            return [name] + [host + '.' + suffix for suffix in suffixes if not _is_public_suffix(suffix)]
+            return [name] + [host + '.' + suffix for suffix in suffixes if _is_usable_suffix(host, suffix)]
     return [socket.getfqdn()]
 
 

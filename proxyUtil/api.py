@@ -359,8 +359,6 @@ class virtualProxyEnviron():
             return
         try:
             pac = get_pac(from_dns=autodetect_enabled())
-        except (WindowsError, UnicodeDecodeError):
-            return
         except Exception as e:
             #PACは外部から取得するファイルで、どのような内容かわからないため、すべての例外を対象とする
             warnings.warn("PACを読み込めないため、プロキシーを設定しません: %s" % e)
