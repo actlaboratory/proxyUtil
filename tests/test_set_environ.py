@@ -146,9 +146,21 @@ class TestLocalFqdn(unittest.TestCase):
         self.assertEqual(self._urls('pc', []), [])
 
     def test_public_suffix_is_not_used(self):
-        for suffix in ('network', 'DEV', 'com', 'co.jp', 'duckdns.org'):
+        for suffix in ('network', 'DEV', 'com', 'co.jp', 'duckdns.org', 'kawasaki.jp', 'Kobe.jp', 'ck',
+                       'compute.amazonaws.com'):
             with self.subTest(suffix=suffix):
                 self.assertEqual(self._urls('pc', [suffix]), [])
+                self.assertEqual(self._urls('pc.' + suffix, []), [])
+                with patch('proxyUtil.wpad.socket.getfqdn', return_value='pc.' + suffix), \
+                        patch('proxyUtil.wpad._fqdn_from_windows', return_value=None):
+                    self.assertEqual(wpad.proxy_urls_from_dns(), [])
+
+    def test_search_stops_below_public_suffix(self):
+        for domain in ('home.duckdns.org', 'city.kawasaki.jp', 'example.co.jp'):
+            with self.subTest(domain=domain):
+                expected = ['http://wpad.%s/wpad.dat' % domain]
+                self.assertEqual(self._urls('pc', [domain]), expected)
+                self.assertEqual(self._urls('pc.' + domain, []), expected)
 
     def test_internal_suffix_is_used(self):
         for suffix in ('lan', 'local'):

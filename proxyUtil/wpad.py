@@ -106,15 +106,13 @@ _MAX_DOMAIN_LENGTH = 253
 def _is_usable_suffix(host, suffix):
     """
     接続ごとのDNSサフィックスを、PACの探索に使ってよいかどうかを調べる。
-    不正な名前はURLとして扱えず、公開サフィックスは第三者のPACを取得するおそれがあるため使わない。
+    不正な名前はURLとして扱えないため使わない。
 
     :param str host: サフィックスを付けるホスト名。
     :param str suffix: 調べるDNSサフィックス。
     :rtype: bool
     """
-    if len(host) + 1 + len(suffix) > _MAX_DOMAIN_LENGTH or not _DOMAIN_PATTERN.fullmatch(suffix):
-        return False
-    return not _is_public_suffix(suffix)
+    return len(host) + 1 + len(suffix) <= _MAX_DOMAIN_LENGTH and bool(_DOMAIN_PATTERN.fullmatch(suffix))
 
 
 def _is_public_suffix(suffix):
@@ -124,12 +122,15 @@ def _is_public_suffix(suffix):
     :param str suffix: 調べるDNSサフィックス。
     :rtype: bool
     """
+    if not suffix:
+        return False  # ドメインがなければ、時間のかかる公開サフィックスの一覧の読み込みを省く。
     try:
         # DNSサフィックス自体はドメインとして解析できないことがあるため、仮のホスト名を付ける。
         parsed = get_tld('http://x.' + suffix, as_object=True, search_private=True)
     except ValueError:  # 公開サフィックスを含まない、または名前が不正（tldの例外もValueErrorの派生）
         return False
-    return parsed.tld.lower() == suffix.lower()
+    # 「*.kawasaki.jp」のようなワイルドカードの規則では、仮のホスト名を含む「x.kawasaki.jp」が返る。
+    return parsed.tld.lower() in (suffix.lower(), 'x.' + suffix.lower())
 
 
 def get_local_fqdns():
@@ -137,11 +138,17 @@ def get_local_fqdns():
     このPCの完全修飾ドメイン名の候補を取得する。
     socket.getfqdn()は名前解決で数秒かかることがあるため、Windowsでは先にAPIから取得する。
     APIが成功すれば、ドメインが見つからなくてもsocket.getfqdn()は使わない。
+    ドメインが公開サフィックスの名前は、第三者のPACを取得するおそれがあるため除外する。
     接続ごとのDNSサフィックスは接続先のネットワークが決めるため、Windowsの自動検出が有効な場合だけ使う。
 
     :return: PC自体に登録された名前、接続ごとのDNSサフィックスを付けた名前の順に並べたリスト。
     :rtype: list[str]
     """
+    return [name for name in _local_fqdn_candidates() if not _is_public_suffix(name.partition('.')[2])]
+
+
+def _local_fqdn_candidates():
+    """公開サフィックスかどうかを確認する前の、完全修飾ドメイン名の候補を取得する。"""
     if ON_WINDOWS:
         name = _fqdn_from_windows()
         suffixes = _dns_suffixes_from_windows() if autodetect_enabled() else []
