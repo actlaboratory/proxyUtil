@@ -1,6 +1,7 @@
 """
 Tools for getting the configured PAC file URL out of the OS settings.
 """
+import ctypes
 import platform
 from sys import version_info
 
@@ -48,6 +49,45 @@ def autoconfig_url_from_registry():
             return winreg.QueryValueEx(key, 'AutoConfigURL')[0]
     except WindowsError:
         return  # Key or value not found.
+
+
+class _IEProxyConfig(ctypes.Structure):
+    """WINHTTP_CURRENT_USER_IE_PROXY_CONFIG構造体"""
+    # 文字列は後でGlobalFreeに渡すため、ポインターのまま受け取る。
+    _fields_ = [
+        ('fAutoDetect', ctypes.c_int),
+        ('lpszAutoConfigUrl', ctypes.c_void_p),
+        ('lpszProxy', ctypes.c_void_p),
+        ('lpszProxyBypass', ctypes.c_void_p),
+    ]
+
+
+def autodetect_enabled():
+    """
+    Windowsの「設定を自動的に検出する」が有効かどうかを取得する。
+    レジストリーのAutoDetectは、有効でも値が存在しないことがあるため使わない。
+
+    :return: 有効ならTrue。状態を取得できない場合も、探索の機会を失わないようにTrueを返す。
+    :rtype: bool
+    :raises NotWindowsError: Windows以外で呼び出した場合。
+    """
+    if not ON_WINDOWS:
+        raise NotWindowsError()
+
+    get_config = ctypes.WinDLL('winhttp').WinHttpGetIEProxyConfigForCurrentUser
+    get_config.argtypes = [ctypes.POINTER(_IEProxyConfig)]
+    get_config.restype = ctypes.c_int
+    config = _IEProxyConfig()
+    if not get_config(ctypes.byref(config)):
+        return True
+
+    global_free = ctypes.WinDLL('kernel32').GlobalFree
+    global_free.argtypes = [ctypes.c_void_p]
+    global_free.restype = ctypes.c_void_p
+    for pointer in (config.lpszAutoConfigUrl, config.lpszProxy, config.lpszProxyBypass):
+        if pointer:
+            global_free(pointer)
+    return bool(config.fAutoDetect)
 
 
 def autoconfig_url_from_preferences():
